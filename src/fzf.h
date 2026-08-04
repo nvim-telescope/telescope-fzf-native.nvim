@@ -5,6 +5,15 @@
 #include <stdint.h>
 #include <stddef.h>
 
+/* The library is built with -fvisibility=hidden, so only FZF_API symbols are
+ * exported. Windows has no visibility attribute and exports everything through
+ * WINDOWS_EXPORT_ALL_SYMBOLS (MSVC) or MinGW's auto-export. */
+#if defined(_WIN32)
+#define FZF_API
+#else
+#define FZF_API __attribute__((visibility("default")))
+#endif
+
 typedef struct {
   int16_t *data;
   size_t size;
@@ -52,8 +61,8 @@ typedef struct {
   bool ascii;
 } fzf_string_t;
 
-fzf_string_t fzf_make_string(const char *data, size_t len);
-fzf_string_t fzf_string_init(const char *data);
+FZF_API fzf_string_t fzf_make_string(const char *data, size_t len);
+FZF_API fzf_string_t fzf_string_init(const char *data);
 
 typedef fzf_result_t (*fzf_algo_t)(bool, bool, fzf_string_t *, fzf_string_t *,
                                    fzf_position_t *, fzf_slab_t *);
@@ -82,40 +91,45 @@ typedef struct {
   bool only_inv;
 } fzf_pattern_t;
 
-fzf_result_t fzf_fuzzy_match_v1(bool case_sensitive, bool normalize,
-                                fzf_string_t *text, fzf_string_t *pattern,
-                                fzf_position_t *pos, fzf_slab_t *slab);
-fzf_result_t fzf_fuzzy_match_v2(bool case_sensitive, bool normalize,
-                                fzf_string_t *text, fzf_string_t *pattern,
-                                fzf_position_t *pos, fzf_slab_t *slab);
-fzf_result_t fzf_exact_match_naive(bool case_sensitive, bool normalize,
-                                   fzf_string_t *text, fzf_string_t *pattern,
-                                   fzf_position_t *pos, fzf_slab_t *slab);
-fzf_result_t fzf_prefix_match(bool case_sensitive, bool normalize,
-                              fzf_string_t *text, fzf_string_t *pattern,
-                              fzf_position_t *pos, fzf_slab_t *slab);
-fzf_result_t fzf_suffix_match(bool case_sensitive, bool normalize,
-                              fzf_string_t *text, fzf_string_t *pattern,
-                              fzf_position_t *pos, fzf_slab_t *slab);
-fzf_result_t fzf_equal_match(bool case_sensitive, bool normalize,
-                             fzf_string_t *text, fzf_string_t *pattern,
-                             fzf_position_t *pos, fzf_slab_t *slab);
+FZF_API fzf_result_t fzf_fuzzy_match_v1(bool case_sensitive, bool normalize,
+                                        fzf_string_t *text,
+                                        fzf_string_t *pattern,
+                                        fzf_position_t *pos, fzf_slab_t *slab);
+FZF_API fzf_result_t fzf_fuzzy_match_v2(bool case_sensitive, bool normalize,
+                                        fzf_string_t *text,
+                                        fzf_string_t *pattern,
+                                        fzf_position_t *pos, fzf_slab_t *slab);
+FZF_API fzf_result_t fzf_exact_match_naive(bool case_sensitive, bool normalize,
+                                           fzf_string_t *text,
+                                           fzf_string_t *pattern,
+                                           fzf_position_t *pos,
+                                           fzf_slab_t *slab);
+FZF_API fzf_result_t fzf_prefix_match(bool case_sensitive, bool normalize,
+                                      fzf_string_t *text, fzf_string_t *pattern,
+                                      fzf_position_t *pos, fzf_slab_t *slab);
+FZF_API fzf_result_t fzf_suffix_match(bool case_sensitive, bool normalize,
+                                      fzf_string_t *text, fzf_string_t *pattern,
+                                      fzf_position_t *pos, fzf_slab_t *slab);
+FZF_API fzf_result_t fzf_equal_match(bool case_sensitive, bool normalize,
+                                     fzf_string_t *text, fzf_string_t *pattern,
+                                     fzf_position_t *pos, fzf_slab_t *slab);
 
 /* interface */
-fzf_pattern_t *fzf_parse_pattern(fzf_case_types case_mode, bool normalize,
-                                 char *pattern, bool fuzzy);
-void fzf_free_pattern(fzf_pattern_t *pattern);
+FZF_API fzf_pattern_t *fzf_parse_pattern(fzf_case_types case_mode,
+                                         bool normalize, char *pattern,
+                                         bool fuzzy);
+FZF_API void fzf_free_pattern(fzf_pattern_t *pattern);
 
-int32_t fzf_get_score(const char *text, fzf_pattern_t *pattern,
-                      fzf_slab_t *slab);
+FZF_API int32_t fzf_get_score(const char *text, fzf_pattern_t *pattern,
+                              fzf_slab_t *slab);
 
-fzf_position_t *fzf_pos_array(size_t len);
-fzf_position_t *fzf_get_positions(const char *text, fzf_pattern_t *pattern,
-                                  fzf_slab_t *slab);
-void fzf_free_positions(fzf_position_t *pos);
+FZF_API fzf_position_t *fzf_pos_array(size_t len);
+FZF_API fzf_position_t *
+fzf_get_positions(const char *text, fzf_pattern_t *pattern, fzf_slab_t *slab);
+FZF_API void fzf_free_positions(fzf_position_t *pos);
 
-fzf_slab_t *fzf_make_slab(fzf_slab_config_t config);
-fzf_slab_t *fzf_make_default_slab(void);
-void fzf_free_slab(fzf_slab_t *slab);
+FZF_API fzf_slab_t *fzf_make_slab(fzf_slab_config_t config);
+FZF_API fzf_slab_t *fzf_make_default_slab(void);
+FZF_API void fzf_free_slab(fzf_slab_t *slab);
 
 #endif // FZF_H_

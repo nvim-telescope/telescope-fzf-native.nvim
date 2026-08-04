@@ -12,8 +12,8 @@
 //      that reported positions never split a code point,
 //   4. SIMD helpers against their scalar references.
 //
-// `--dump` prints score/position output for a fixed ASCII corpus. Diffing that
-// output across a change proves ASCII behaviour is untouched.
+// `--dump` prints scores and positions for a fixed corpus. Diff the output
+// before and after a refactor to confirm behaviour is unchanged.
 
 #include "fzf.h"
 
@@ -565,72 +565,57 @@ static void fuzz(int iterations) {
 }
 
 /* ------------------------------------------------------------------------ */
-/* ASCII golden dump                                                         */
+/* Golden dump                                                               */
 /* ------------------------------------------------------------------------ */
 
-static const char *corpus[] = {"fzf",
-                               "src/fzf.c",
-                               "src/fzf.h",
-                               "lua/fzf_lib.lua",
-                               "lua/telescope/_extensions/fzf.lua",
-                               "README.md",
-                               "main.c",
-                               "fz/noooo",
-                               "build/libfzf",
-                               "test/test.c",
-                               "lua/asdf",
-                               "Lua/fzf_lib.lua",
-                               "file ",
-                               "file lua",
-                               "file with space",
-                               "lul lua",
-                               "lua",
-                               "src",
-                               "test",
-                               "So Danco Samba",
-                               "Danco",
-                               "not_file",
-                               "fasdzasdf",
-                               "asdf",
-                               "previewers/utils.lua",
-                               "previewers/buffer.lua",
-                               "previewers/term.lua",
-                               "lua/random_previewer",
-                               "   leading",
-                               "trailing   ",
-                               "",
-                               " ",
-                               NULL};
+static const char *corpus[] = {
+    "fzf", "src/fzf.c", "src/fzf.h", "lua/fzf_lib.lua",
+    "lua/telescope/_extensions/fzf.lua", "README.md", "main.c", "fz/noooo",
+    "build/libfzf", "test/test.c", "lua/asdf", "Lua/fzf_lib.lua", "file ",
+    "file lua", "file with space", "lul lua", "lua", "src", "test",
+    "So Danco Samba", "Danco", "not_file", "fasdzasdf", "asdf",
+    "previewers/utils.lua", "previewers/buffer.lua", "previewers/term.lua",
+    "lua/random_previewer", "   leading", "trailing   ", "", " ",
+    // Multi byte, to cover the UTF-8 and Unicode table code.
+    "So Danço Samba", "Danço", "Dança", "ÄÖÜ.lua", "äöü.lua", "src/日本語.lua",
+    "naïve/café.txt", "aéb", "𝔘𝔫𝔦𝔠𝔬𝔡𝔢",
+    // Malformed: a byte that can never lead, and a
+    // two byte lead with nothing following it.
+    "\xff\xc3", NULL};
 
 static const char *patterns[] = {
     "fzf",        "src",  "lua",         "!fzf",     "!fzf !test",
     "file\\ lua", "\\ ",  "'src | ^Lua", ".lua$",    ".lua$ 'previewer !'term",
     "src | src",  "^lua", "^lua$",       "fzf !lib", "So",
-    "danco",      "f",    NULL};
+    "danco",      "f",    "danço",       "Danço",    "ç",
+    "äöü",        "ÄÖÜ",  "日本",        "naive",    "'café",
+    "^ä",         "𝔘𝔫",   ".lua$ ç",     NULL};
 
 static void dump(void) {
   fzf_slab_t *slab = fzf_make_default_slab();
-  for (size_t pi = 0; patterns[pi]; pi++) {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%s", patterns[pi]);
-    fzf_pattern_t *p = fzf_parse_pattern(CaseSmart, false, buf, true);
-    for (size_t ci = 0; corpus[ci]; ci++) {
-      printf("%-26s %-36s score=%d pos=", patterns[pi], corpus[ci],
-             fzf_get_score(corpus[ci], p, slab));
-      fzf_position_t *pos = fzf_get_positions(corpus[ci], p, slab);
-      if (!pos) {
-        printf("nil");
-      } else {
-        printf("[");
-        for (size_t i = 0; i < pos->size; i++) {
-          printf("%s%u", i ? "," : "", pos->data[i]);
+  for (int norm = 0; norm < 2; norm++) {
+    for (size_t pi = 0; patterns[pi]; pi++) {
+      char buf[64];
+      snprintf(buf, sizeof(buf), "%s", patterns[pi]);
+      fzf_pattern_t *p = fzf_parse_pattern(CaseSmart, norm, buf, true);
+      for (size_t ci = 0; corpus[ci]; ci++) {
+        printf("norm=%d %-26s %-36s score=%d pos=", norm, patterns[pi],
+               corpus[ci], fzf_get_score(corpus[ci], p, slab));
+        fzf_position_t *pos = fzf_get_positions(corpus[ci], p, slab);
+        if (!pos) {
+          printf("nil");
+        } else {
+          printf("[");
+          for (size_t i = 0; i < pos->size; i++) {
+            printf("%s%u", i ? "," : "", pos->data[i]);
+          }
+          printf("]");
+          fzf_free_positions(pos);
         }
-        printf("]");
-        fzf_free_positions(pos);
+        printf("\n");
       }
-      printf("\n");
+      fzf_free_pattern(p);
     }
-    fzf_free_pattern(p);
   }
 
   // Each algorithm directly, including ones parse_pattern does not route to.
@@ -643,17 +628,20 @@ static void dump(void) {
     for (size_t ci = 0; corpus[ci]; ci++) {
       for (size_t pi = 0; patterns[pi]; pi++) {
         for (int cs = 0; cs < 2; cs++) {
-          fzf_string_t t = fzf_string_init(corpus[ci]);
-          fzf_string_t p = fzf_string_init(patterns[pi]);
-          fzf_position_t *pos = fzf_pos_array(0);
-          fzf_result_t res = algs[a](cs, false, &t, &p, pos, slab);
-          printf("%-6s cs=%d %-26s %-36s %d %d %d [", algnames[a], cs,
-                 patterns[pi], corpus[ci], res.start, res.end, res.score);
-          for (size_t i = 0; i < pos->size; i++) {
-            printf("%s%u", i ? "," : "", pos->data[i]);
+          for (int norm = 0; norm < 2; norm++) {
+            fzf_string_t t = fzf_string_init(corpus[ci]);
+            fzf_string_t p = fzf_string_init(patterns[pi]);
+            fzf_position_t *pos = fzf_pos_array(0);
+            fzf_result_t res = algs[a](cs, norm, &t, &p, pos, slab);
+            printf("%-6s cs=%d norm=%d %-26s %-36s %d %d %d [", algnames[a], cs,
+                   norm, patterns[pi], corpus[ci], res.start, res.end,
+                   res.score);
+            for (size_t i = 0; i < pos->size; i++) {
+              printf("%s%u", i ? "," : "", pos->data[i]);
+            }
+            printf("]\n");
+            fzf_free_positions(pos);
           }
-          printf("]\n");
-          fzf_free_positions(pos);
         }
       }
     }
