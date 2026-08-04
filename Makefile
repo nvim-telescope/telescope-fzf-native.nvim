@@ -31,6 +31,28 @@ debug: src/fzf.c src/fzf.h
 	$(MKD) build
 	$(CC) -Og $(CFLAGS) -Werror -shared src/fzf.c -o build/$(TARGET)
 
+# test/harness.c needs no external framework, so unlike `make test` it runs
+# anywhere. fzf.c is compiled into it rather than linked, so the sanitizers
+# instrument the library itself. ASan and valgrind do not compose, hence two
+# targets.
+.PHONY: harness harness-valgrind harness-dump
+harness: src/fzf.c src/fzf.h test/harness.c
+	$(MKD) build
+	$(CC) -Og -ggdb3 $(CFLAGS) -fsanitize=address,undefined \
+		-fno-omit-frame-pointer -I./src src/fzf.c test/harness.c -o build/harness
+	ASAN_OPTIONS=detect_leaks=1 ./build/harness
+
+harness-valgrind: src/fzf.c src/fzf.h test/harness.c
+	$(MKD) build
+	$(CC) -Og -ggdb3 $(CFLAGS) -I./src src/fzf.c test/harness.c -o build/harness-vg
+	valgrind --error-exitcode=1 --leak-check=full --track-origins=yes \
+		./build/harness-vg 2000
+
+harness-dump: src/fzf.c src/fzf.h test/harness.c
+	$(MKD) build
+	$(CC) -O2 $(CFLAGS) -I./src src/fzf.c test/harness.c -o build/harness-dump
+	@./build/harness-dump --dump
+
 .PHONY: lint format clangdhappy clean test ntest
 lint:
 	luacheck lua

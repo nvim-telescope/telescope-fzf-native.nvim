@@ -107,5 +107,51 @@ describe("fzf", function()
     eq(expected, fzf.get_pos("feature/1337-some-times-i-have-a-lot-of-hyphens", p, slab))
     fzf.free_pattern(p)
   end)
+
+  -- Positions are 1-based byte columns for nvim_buf_add_highlight. A matched
+  -- multibyte character reports all of its bytes.
+  it("returns every byte of a matched multibyte char", function()
+    local p = fzf.parse_pattern("ä", 2) -- respect_case
+    eq({ 2, 3 }, fzf.get_pos("aäb", p, slab))
+    fzf.free_pattern(p)
+  end)
+
+  it("returns byte positions around multibyte chars", function()
+    local p = fzf.parse_pattern("ab", 2)
+    eq({ 6, 1 }, fzf.get_pos("a😀b", p, slab))
+    -- Same score as the ascii equivalent, different offsets.
+    eq({ 3, 1 }, fzf.get_pos("a-b", p, slab))
+    eq(fzf.get_score("a-b", p, slab), fzf.get_score("a😀b", p, slab))
+    fzf.free_pattern(p)
+  end)
+
+  it("matches non-ascii case insensitively", function()
+    local p = fzf.parse_pattern("änderung", 1, true, false) -- ignore_case
+    eq(200, fzf.get_score("Änderung", p, slab))
+    eq(200, fzf.get_score("änderung", p, slab))
+    -- Without normalize, "a" does not match "ä".
+    eq(0, fzf.get_score("anderung", p, slab))
+    fzf.free_pattern(p)
+  end)
+
+  it("normalizes by default", function()
+    local p = fzf.parse_pattern("cafe", 0)
+    eq(104, fzf.get_score("café", p, slab))
+    eq({ 4, 5, 3, 2, 1 }, fzf.get_pos("café", p, slab))
+    fzf.free_pattern(p)
+  end)
+
+  it("can turn normalization off", function()
+    local p = fzf.parse_pattern("cafe", 0, true, false)
+    eq(0, fzf.get_score("café", p, slab))
+    is_nil(fzf.get_pos("café", p, slab))
+    fzf.free_pattern(p)
+  end)
+
+  it("survives invalid utf8", function()
+    local p = fzf.parse_pattern("cf", 0)
+    eq({ 3, 1 }, fzf.get_pos("caf\233", p, slab))
+    fzf.free_pattern(p)
+  end)
   fzf.free_slab(slab)
 end)

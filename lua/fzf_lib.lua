@@ -62,12 +62,14 @@ fzf.get_pos = function(input, pattern_struct, slab)
   return res
 end
 
-fzf.parse_pattern = function(pattern, case_mode, fuzzy)
+fzf.parse_pattern = function(pattern, case_mode, fuzzy, normalize)
   case_mode = case_mode == nil and 0 or case_mode
   fuzzy = fuzzy == nil and true or fuzzy
+  -- On by default, like fzf without --literal.
+  normalize = normalize == nil and true or normalize
   local c_str = ffi.new("char[?]", #pattern + 1)
   ffi.copy(c_str, pattern)
-  return native.fzf_parse_pattern(case_mode, false, c_str, fuzzy)
+  return native.fzf_parse_pattern(case_mode, normalize, c_str, fuzzy)
 end
 
 fzf.free_pattern = function(p)

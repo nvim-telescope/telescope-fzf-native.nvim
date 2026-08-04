@@ -41,10 +41,19 @@ typedef struct {
   size_t size_32;
 } fzf_slab_config_t;
 
+/* `len` counts bytes, `ulen` counts code points, and `ascii` is true when every
+ * byte is below 0x80. Build one with fzf_make_string() or fzf_string_init() so
+ * the fields agree. A latin-1 string has `len == ulen` but is not ASCII,
+ * because malformed bytes decode as one character each. */
 typedef struct {
   const char *data;
-  size_t size;
+  size_t len;
+  size_t ulen;
+  bool ascii;
 } fzf_string_t;
+
+fzf_string_t fzf_make_string(const char *data, size_t len);
+fzf_string_t fzf_string_init(const char *data);
 
 typedef fzf_result_t (*fzf_algo_t)(bool, bool, fzf_string_t *, fzf_string_t *,
                                    fzf_position_t *, fzf_slab_t *);
@@ -57,6 +66,7 @@ typedef struct {
   char *ptr;
   void *text;
   bool case_sensitive;
+  bool normalize;
 } fzf_term_t;
 
 typedef struct {

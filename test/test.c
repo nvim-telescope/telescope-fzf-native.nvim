@@ -15,21 +15,24 @@ typedef enum {
   BonusFirstCharMultiplier = 2,
 } score_t;
 
-#define call_alg(alg, case, txt, pat, assert_block)                            \
+#define call_alg_n(alg, case, normalize, txt, pat, assert_block)               \
   {                                                                            \
     fzf_position_t *pos = fzf_pos_array(0);                                    \
-    fzf_result_t res = alg(case, false, txt, pat, pos, NULL);                  \
+    fzf_result_t res = alg(case, normalize, txt, pat, pos, NULL);              \
     assert_block;                                                              \
     fzf_free_positions(pos);                                                   \
   }                                                                            \
   {                                                                            \
     fzf_position_t *pos = fzf_pos_array(0);                                    \
     fzf_slab_t *slab = fzf_make_default_slab();                                \
-    fzf_result_t res = alg(case, false, txt, pat, pos, slab);                  \
+    fzf_result_t res = alg(case, normalize, txt, pat, pos, slab);              \
     assert_block;                                                              \
     fzf_free_positions(pos);                                                   \
     fzf_free_slab(slab);                                                       \
   }
+
+#define call_alg(alg, case, txt, pat, assert_block)                            \
+  call_alg_n(alg, case, false, txt, pat, assert_block)
 
 static int8_t max_i8(int8_t a, int8_t b) {
   return a > b ? a : b;
@@ -39,8 +42,8 @@ static int8_t max_i8(int8_t a, int8_t b) {
   fzf_result_t nn(bool case_sensitive, bool normalize, const char *text,       \
                   const char *pattern, fzf_position_t *pos,                    \
                   fzf_slab_t *slab) {                                          \
-    fzf_string_t input = {.data = text, .size = strlen(text)};                 \
-    fzf_string_t pattern_wrap = {.data = pattern, .size = strlen(pattern)};    \
+    fzf_string_t input = fzf_string_init(text);                                \
+    fzf_string_t pattern_wrap = fzf_string_init(pattern);                      \
     return og(case_sensitive, normalize, &input, &pattern_wrap, pos, slab);    \
   }
 
@@ -763,6 +766,213 @@ TEST(PosIntegration, complexTerm) {
   int match2[] = {17, 18, 19, 20, 0, 1, 2, 3, 4, 5, 6, 7, 8, -1};
   int *expected[] = {NULL, NULL, match1, match2, NULL};
   pos_wrapper(".lua$ 'previewer !'term", input, expected);
+}
+
+/* UTF-8 -------------------------------------------------------------------
+ *
+ * Scores are per code point. start, end and positions are byte offsets for
+ * nvim_buf_add_highlight, so a matched multi byte character reports all of its
+ * bytes.
+ */
+
+TEST(Utf8, multibyteMatchReportsEveryByte) {
+  // "ä" is two bytes at offset 1.
+  call_alg(fuzzy_match_v2, true, "aäb", "ä", {
+    ASSERT_EQ(1, res.start);
+    ASSERT_EQ(3, res.end);
+    ASSERT_EQ(ScoreMatch, res.score);
+
+    ASSERT_EQ(2, pos->size);
+    ASSERT_EQ(1, pos->data[0]);
+    ASSERT_EQ(2, pos->data[1]);
+  });
+}
+
+TEST(Utf8, scoresByCodePointReportsByByte) {
+  // "a-b" and "a😀b" have the same character classes, so they score the same.
+  call_alg(fuzzy_match_v2, true, "a-b", "ab", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(3, res.end);
+    ASSERT_EQ(53, res.score);
+
+    ASSERT_EQ(2, pos->size);
+    ASSERT_EQ(2, pos->data[0]);
+    ASSERT_EQ(0, pos->data[1]);
+  });
+  call_alg(fuzzy_match_v2, true, "a😀b", "ab", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(6, res.end);
+    ASSERT_EQ(53, res.score);
+
+    ASSERT_EQ(2, pos->size);
+    ASSERT_EQ(5, pos->data[0]);
+    ASSERT_EQ(0, pos->data[1]);
+  });
+}
+
+TEST(Utf8, caseInsensitiveNonAscii) {
+  call_alg(exact_match_naive, false, "Änderung", "änderung", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(9, res.end);
+    ASSERT_EQ(200, res.score);
+    ASSERT_EQ(9, pos->size);
+  });
+  // No match when case sensitive.
+  call_alg(exact_match_naive, true, "Änderung", "änderung",
+           { ASSERT_EQ(-1, res.start); });
+}
+
+TEST(Utf8, prefixSuffixEqual) {
+  call_alg(prefix_match, true, "日本語.txt", "日本", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(6, res.end);
+    ASSERT_EQ(56, res.score);
+    ASSERT_EQ(6, pos->size);
+  });
+  call_alg(suffix_match, false, "src/日本.lua", ".lua", {
+    ASSERT_EQ(10, res.start);
+    ASSERT_EQ(14, res.end);
+    ASSERT_EQ(104, res.score);
+  });
+  call_alg(equal_match, true, "日本語", "日本語", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(9, res.end);
+    ASSERT_EQ(80, res.score);
+  });
+}
+
+TEST(Utf8, normalize) {
+  // Every algorithm scores "Danço"/"danco" exactly like the ASCII
+  // "Danco"/"danco" pair above.
+  call_alg_n(fuzzy_match_v1, false, true, "Danço", "danco", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(6, res.end);
+    ASSERT_EQ(128, res.score);
+  });
+  call_alg_n(fuzzy_match_v2, false, true, "Danço", "danco", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(6, res.end);
+    ASSERT_EQ(128, res.score);
+  });
+  call_alg_n(exact_match_naive, false, true, "Danço", "danco", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(6, res.end);
+    ASSERT_EQ(128, res.score);
+  });
+  call_alg_n(prefix_match, false, true, "Danço", "danco", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(6, res.end);
+    ASSERT_EQ(128, res.score);
+  });
+  call_alg_n(suffix_match, false, true, "Danço", "danco", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(6, res.end);
+    ASSERT_EQ(128, res.score);
+  });
+  call_alg_n(equal_match, false, true, "Danço", "danco", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(6, res.end);
+    ASSERT_EQ(128, res.score);
+  });
+
+  // Without normalize none of them match.
+  call_alg_n(exact_match_naive, false, false, "Danço", "danco",
+             { ASSERT_EQ(-1, res.start); });
+  call_alg_n(equal_match, false, false, "Danço", "danco",
+             { ASSERT_EQ(-1, res.start); });
+}
+
+TEST(Utf8, malformedInput) {
+  // A lone 0xe9 (latin-1 "é") is a truncated 3 byte lead, so it decodes as a
+  // single byte and the surrounding ASCII still matches.
+  call_alg(fuzzy_match_v2, false, "caf\xe9", "cf", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(3, res.end);
+  });
+  // Truncated lead at the very end must not read past the NUL.
+  call_alg(fuzzy_match_v2, false, "ab\xc3", "ab", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(2, res.end);
+  });
+  // Stray continuation bytes count as one character each.
+  call_alg(fuzzy_match_v2, false,
+           "\x80\x80"
+           "abc",
+           "abc", {
+             ASSERT_EQ(2, res.start);
+             ASSERT_EQ(5, res.end);
+           });
+  // The overlong encoding of '/' must not be decoded as '/'.
+  call_alg(exact_match_naive, true, "\xc0\xaf", "/",
+           { ASSERT_EQ(-1, res.start); });
+}
+
+TEST(Utf8, whitespaceEdges) {
+  // trailing_whitespaces() must not read data[SIZE_MAX] here.
+  call_alg(suffix_match, false, "", "a", { ASSERT_EQ(-1, res.start); });
+  call_alg(equal_match, false, "", "a", { ASSERT_EQ(-1, res.start); });
+  call_alg(equal_match, false, "   ", "a", { ASSERT_EQ(-1, res.start); });
+  // A pattern longer than the text must not index data[idx + SIZE_MAX].
+  call_alg(suffix_match, false, "ab", "abc", { ASSERT_EQ(-1, res.start); });
+  call_alg(suffix_match, false, "ä", "ä", {
+    ASSERT_EQ(0, res.start);
+    ASSERT_EQ(2, res.end);
+  });
+  call_alg(equal_match, false, " danco ", "danco", {
+    ASSERT_EQ(1, res.start);
+    ASSERT_EQ(6, res.end);
+  });
+}
+
+TEST(Utf8, patternParsing) {
+  // Smart case treats an uppercase non ASCII pattern as case sensitive.
+  fzf_pattern_t *pat = fzf_parse_pattern(CaseSmart, false, "Ä", true);
+  ASSERT_TRUE(pat->ptr[0]->ptr[0].case_sensitive);
+  fzf_string_t *text = (fzf_string_t *)pat->ptr[0]->ptr[0].text;
+  ASSERT_EQ(2, text->len);
+  ASSERT_EQ(1, text->ulen);
+  ASSERT_FALSE(text->ascii);
+  fzf_free_pattern(pat);
+
+  // Ignore case lowers through the Unicode table.
+  pat = fzf_parse_pattern(CaseIgnore, false, "Ä", true);
+  ASSERT_FALSE(pat->ptr[0]->ptr[0].case_sensitive);
+  ASSERT_EQ("ä", ((fzf_string_t *)(pat->ptr[0]->ptr[0].text))->data);
+  fzf_free_pattern(pat);
+
+  // An ASCII term has ascii == true and len == ulen.
+  pat = fzf_parse_pattern(CaseSmart, false, "lua", true);
+  text = (fzf_string_t *)pat->ptr[0]->ptr[0].text;
+  ASSERT_EQ(3, text->len);
+  ASSERT_EQ(3, text->ulen);
+  ASSERT_TRUE(text->ascii);
+  fzf_free_pattern(pat);
+}
+
+TEST(Utf8, normalizeIntegration) {
+  fzf_slab_t *slab = fzf_make_default_slab();
+
+  fzf_pattern_t *pat = fzf_parse_pattern(CaseSmart, true, "cafe", true);
+  ASSERT_EQ(104, fzf_get_score("café", pat, slab));
+  fzf_position_t *pos = fzf_get_positions("café", pat, slab);
+  // 4 code points, 5 bytes: both bytes of "é" are reported.
+  ASSERT_EQ(5, pos->size);
+  int expected[] = {3, 4, 2, 1, 0};
+  ASSERT_EQ_MEM(expected, pos->data, pos->size * sizeof(pos->data[0]));
+  fzf_free_positions(pos);
+  fzf_free_pattern(pat);
+
+  pat = fzf_parse_pattern(CaseSmart, false, "cafe", true);
+  ASSERT_EQ(0, fzf_get_score("café", pat, slab));
+  fzf_free_pattern(pat);
+
+  // Like fzf, a term with diacritics of its own is not normalized.
+  pat = fzf_parse_pattern(CaseSmart, true, "danço", true);
+  ASSERT_EQ(0, fzf_get_score("Danco", pat, slab));
+  ASSERT_TRUE(fzf_get_score("Danço", pat, slab) > 0);
+  fzf_free_pattern(pat);
+
+  fzf_free_slab(slab);
 }
 
 int main(int argc, char **argv) {

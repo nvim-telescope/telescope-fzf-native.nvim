@@ -92,6 +92,8 @@ require('telescope').setup {
       override_file_sorter = true,     -- override the file sorter
       case_mode = "smart_case",        -- or "ignore_case" or "respect_case"
                                        -- the default case_mode is "smart_case"
+      normalize = true,                -- strip diacritics, so "danco"
+                                       -- matches "Danço"
     }
   }
 }
@@ -111,12 +113,12 @@ This section is not addressed towards users of the telescope extension.
 ```c
 fzf_slab_t *slab = fzf_make_default_slab();
 /* fzf_case_mode enum : CaseSmart = 0, CaseIgnore, CaseRespect
- * normalize bool     : always set to false because its not implemented yet.
- *                      This is reserved for future use
+ * normalize bool     : strip diacritics, so "danco" matches "Danço". Like
+ *                      fzf, a query term with diacritics matches exactly.
  * pattern char*      : pattern you want to match. e.g. "src | lua !.c$
  * fuzzy bool         : enable or disable fuzzy matching
  */
-fzf_pattern_t *pattern = fzf_parse_pattern(CaseSmart, false, "src | lua !.c$", true);
+fzf_pattern_t *pattern = fzf_parse_pattern(CaseSmart, true, "src | lua !.c$", true);
 
 /* you can get the score/position for as many items as you want */
 int score = fzf_get_score(line, pattern, slab);
@@ -136,7 +138,8 @@ local slab = fzf.allocate_slab()
 -- pattern: string
 -- case_mode: number with 0 = smart_case, 1 = ignore_case, 2 = respect_case
 -- fuzzy: enable or disable fuzzy matching. default true
-local pattern_obj = fzf.parse_pattern(pattern, case_mode, fuzzy)
+-- normalize: strip diacritics, so "danco" matches "Danço". default true
+local pattern_obj = fzf.parse_pattern(pattern, case_mode, fuzzy, normalize)
 
 -- you can get the score/position for as many items as you want
 -- line: string
@@ -155,12 +158,37 @@ fzf.free_slab(slab)
 This projects implements **[fzf][fzf]** algorithm in c. So there might be
 differences in matching. I don't guarantee completeness.
 
+### UTF-8
+
+Matching, scoring and highlight positions are UTF-8 aware.
+
+* Positions are byte offsets, 1-based from the Lua bindings, because telescope
+  passes them to `nvim_buf_add_highlight`. For a multi-byte character every
+  byte is reported, so a highlight covers the whole character.
+* Scoring is per code point. `a-b` and `a😀b` score the same against `ab`. Only
+  the reported offsets differ.
+* Malformed input is safe. An invalid lead byte, a truncated sequence, an
+  overlong encoding or a surrogate decodes as a single byte with its raw value.
+  Latin-1 and binary input match byte for byte, and no read goes past the end
+  of the string.
+
+Two parts are approximate, because there is no full Unicode database here:
+
+* Whitespace trimming for `^`, `$` and `^...$` terms only recognizes ASCII
+  whitespace, not U+00A0, U+2000 to U+200A or U+3000.
+* Character classes, which drive the word-boundary and camelCase bonuses, are
+  exact for the scripts the case tables cover. These are Latin, Latin
+  Extended-A and B, Greek and Cyrillic. Beyond those, common decimal blocks
+  count as numbers, a range table catches punctuation and symbols, and
+  everything else counts as a letter. Caseless scripts such as CJK, Hebrew and
+  Arabic therefore score as letters, not punctuation.
+
 ### TODO
 
 Stuff still missing that is present in **[fzf][fzf]**.
 
-- [ ] normalize
-- [ ] case for unicode (i don't think this works currently)
+- [x] normalize
+- [x] case for unicode
 
 ## Benchmark
 

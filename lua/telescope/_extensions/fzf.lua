@@ -20,6 +20,8 @@ local case_enum = setmetatable({
 local get_fzf_sorter = function(opts)
   local case_mode = case_enum[opts.case_mode]
   local fuzzy_mode = opts.fuzzy == nil and true or opts.fuzzy
+  -- Strip diacritics, so "danco" matches "Danço".
+  local normalize = nonnil(opts.normalize, true)
   local post_or = false
   local post_inv = false
   local post_escape = false
@@ -27,7 +29,7 @@ local get_fzf_sorter = function(opts)
   local get_struct = function(self, prompt)
     local struct = self.state.prompt_cache[prompt]
     if not struct then
-      struct = fzf.parse_pattern(prompt, case_mode, fuzzy_mode)
+      struct = fzf.parse_pattern(prompt, case_mode, fuzzy_mode, normalize)
       self.state.prompt_cache[prompt] = struct
     end
     return struct
@@ -117,6 +119,7 @@ local fast_extend = function(opts, conf)
   local ret = {}
   ret.case_mode = nonnil(opts.case_mode, conf.case_mode)
   ret.fuzzy = nonnil(opts.fuzzy, conf.fuzzy)
+  ret.normalize = nonnil(opts.normalize, conf.normalize)
   return ret
 end
 
@@ -135,6 +138,7 @@ return require("telescope").register_extension {
     local conf = {}
     conf.case_mode = nonnil(ext_config.case_mode, "smart_case")
     conf.fuzzy = nonnil(ext_config.fuzzy, true)
+    conf.normalize = nonnil(ext_config.normalize, true)
 
     if override_file then
       config.file_sorter = wrap_sorter(conf)
@@ -146,7 +150,7 @@ return require("telescope").register_extension {
   end,
   exports = {
     native_fzf_sorter = function(opts)
-      return get_fzf_sorter(opts or { case_mode = "smart_case", fuzzy = true })
+      return get_fzf_sorter(opts or { case_mode = "smart_case", fuzzy = true, normalize = true })
     end,
   },
   health = function()
