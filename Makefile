@@ -56,12 +56,25 @@ harness-dump: $(SRC) $(HDR) test/harness.c
 	$(CC) -O2 $(CFLAGS) -I./src $(SRC) test/harness.c -o build/harness-dump
 	@./build/harness-dump --dump
 
+# test/bench.c compiles the library sources in, so calls skip the PLT. `bench`
+# times the current tree. `bench-compare` compares it against the REF revision.
+.PHONY: bench bench-compare
+REF ?= main
+REPS ?= 10
+bench: $(SRC) $(HDR) test/bench.c
+	$(MKD) build
+	$(CC) -O3 $(CFLAGS) -I./src $(SRC) test/bench.c -o build/bench
+	@./build/bench --reps 4
+
+bench-compare: test/bench.c test/bench.sh
+	@sh test/bench.sh --ref $(REF) --reps $(REPS)
+
 .PHONY: lint format clangdhappy clean test ntest
 lint:
 	luacheck lua
 
 format:
-	clang-format --style=file --dry-run -Werror $(SRC) $(HDR) test/test.c test/harness.c
+	clang-format --style=file --dry-run -Werror $(SRC) $(HDR) test/test.c test/harness.c test/bench.c
 
 test: build/test
 	@LD_LIBRARY_PATH=${PWD}/build:${PWD}/examiner/build:${LD_LIBRARY_PATH} ./build/test
