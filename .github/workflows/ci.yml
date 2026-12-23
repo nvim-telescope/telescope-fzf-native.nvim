@@ -39,6 +39,29 @@ jobs:
           LD_LIBRARY_PATH: /usr/lib:/usr/local/lib
         run: DYLD_LIBRARY_PATH=$DYLD_LIBRARY_PATH:/usr/local/lib make test
 
+  # The jobs above never build the scalar fallback for CPUs without SSE2 or
+  # NEON. This one tests it and checks that its output matches the SIMD build.
+  simd:
+    name: simd and scalar agree
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Sanitizers, both builds
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          make harness
+          make harness-nosimd
+      - name: Identical output
+        env:
+          CC: ${{ matrix.compiler }}
+        run: make harness-cmp
+
   windows:
     name: windows
     runs-on: windows-latest

@@ -32,8 +32,7 @@ static bool has_prefix(const char *str, const char *prefix, size_t prefix_len) {
 static bool has_suffix(const char *str, size_t len, const char *suffix,
                        size_t suffix_len) {
   return len >= suffix_len &&
-         strncmp(slice_str(str, len - suffix_len, len).data, suffix,
-                 suffix_len) == 0;
+         strncmp(str + len - suffix_len, suffix, suffix_len) == 0;
 }
 
 static char *str_replace_char(char *str, char find, char replace) {
@@ -383,7 +382,9 @@ fzf_position_t *fzf_get_positions(const char *text, fzf_pattern_t *pattern,
   }
 
   fzf_string_t input = make_string_inline(text, strlen(text));
-  fzf_position_t *all_pos = fzf_pos_array(0);
+  // Stays on the stack until every term matches, so lines that do not match
+  // allocate nothing.
+  fzf_position_t acc = {0};
   for (size_t i = 0; i < pattern->size; i++) {
     fzf_term_set_t *term_set = pattern->ptr[i];
     bool matched = false;
@@ -399,17 +400,18 @@ fzf_position_t *fzf_get_positions(const char *text, fzf_pattern_t *pattern,
         }
         continue;
       }
-      fzf_result_t res =
-          CALL_ALG(term, input, all_pos, slab);
+      fzf_result_t res = CALL_ALG(term, input, &acc, slab);
       if (res.start >= 0) {
         matched = true;
         break;
       }
     }
     if (!matched) {
-      fzf_free_positions(all_pos);
+      free(acc.data);
       return NULL;
     }
   }
+  fzf_position_t *all_pos = (fzf_position_t *)malloc(sizeof(fzf_position_t));
+  *all_pos = acc;
   return all_pos;
 }

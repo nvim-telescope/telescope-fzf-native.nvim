@@ -16,6 +16,9 @@
 // before and after a refactor to confirm behaviour is unchanged.
 
 #include "fzf.h"
+#include "fzf_internal.h"
+#include "fzf_simd.h"
+#include "fzf_unicode.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -257,6 +260,11 @@ static void test_utf8(void) {
     CHECK_EQ(1, res.start);
     CHECK_EQ(6, res.end);
   });
+
+  // char_class_of() reads these from a table.
+  for (int32_t cp = 0x80; cp < CASE_TABLE_END; cp++) {
+    CHECK_EQ(char_class_of_non_ascii(cp), char_class_of(cp));
+  }
 }
 
 static void test_utf8_pattern(void) {
@@ -328,6 +336,25 @@ static uint32_t rng(void) {
   rng_state ^= rng_state >> 17;
   rng_state ^= rng_state << 5;
   return rng_state;
+}
+
+// ASCII weighted toward word boundary bytes. The vector paths only run on
+// all-ASCII input, which random_string() rarely produces.
+static void random_ascii_bytes(char *buf, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    uint32_t r = rng() % 10;
+    buf[i] = (char)(r < 4   ? 'a' + (rng() % 26)
+                    : r < 6 ? 'A' + (rng() % 26)
+                    : r < 7 ? '0' + (rng() % 10)
+                    : r < 9 ? "/._- :"[rng() % 6]
+                            : 0x20 + (rng() % 0x5f));
+  }
+}
+
+static void random_ascii_string(char *buf, size_t cap) {
+  size_t len = rng() % (cap - 1);
+  random_ascii_bytes(buf, len);
+  buf[len] = '\0';
 }
 
 // Builds a string mixing ASCII, well formed multi byte sequences and
@@ -506,13 +533,30 @@ static void pattern_from_text(const char *text, char *pat, size_t cap) {
   free(start_of);
 }
 
+/* Copies `s` into an exact sized heap block without a terminator, so ASan
+ * catches a vector load past the end. */
+static fzf_string_t exact_string(const char *s, char **owned) {
+  size_t len = strlen(s);
+  char *buf = (char *)malloc(len ? len : 1);
+  memcpy(buf, s, len);
+  *owned = buf;
+  return fzf_make_string(buf, len);
+}
+
 static void fuzz(int iterations) {
   fzf_slab_t *slab = fzf_make_default_slab();
-  char text[80];
+  // Spans several vector chunks.
+  char text[160];
   char pat[24];
 
   for (int it = 0; it < iterations; it++) {
-    random_string(text, sizeof(text));
+    // random_string covers decoding and malformed bytes, random_ascii_string
+    // covers the vector paths.
+    if (it % 2 == 0) {
+      random_ascii_string(text, sizeof(text));
+    } else {
+      random_string(text, sizeof(text));
+    }
     // Half the time derive the pattern from the text so it actually matches.
     if (it % 2 == 0) {
       pattern_from_text(text, pat, sizeof(pat));
@@ -522,9 +566,9 @@ static void fuzz(int iterations) {
 
     for (int cs = 0; cs < 2; cs++) {
       for (int nrm = 0; nrm < 2; nrm++) {
-        fzf_string_t t = fzf_string_init(text);
-        fzf_string_t p = fzf_string_init(pat);
-
+        char *town = NULL, *pown = NULL;
+        fzf_string_t t = exact_string(text, &town);
+        fzf_string_t p = exact_string(pat, &pown);
         static const char *names[] = {"v1",     "v2",     "exact",
                                       "prefix", "suffix", "equal"};
         fzf_result_t (*algs[])(bool, bool, fzf_string_t *, fzf_string_t *,
@@ -545,6 +589,8 @@ static void fuzz(int iterations) {
           CHECK(res.end == res_nopos.end);
           CHECK(res.score == res_nopos.score);
         }
+        free(town);
+        free(pown);
       }
     }
 
@@ -562,6 +608,103 @@ static void fuzz(int iterations) {
     fzf_free_pattern(parsed);
   }
   fzf_free_slab(slab);
+}
+
+/* ------------------------------------------------------------------------ */
+/* 4. SIMD paths, against their scalar references                            */
+/* ------------------------------------------------------------------------ */
+
+/* Buffers are malloc'd at exactly the length under test with no terminator, so
+ * ASan catches a vector load that runs past the end. Lengths sweep past two
+ * vector widths to cover the overlapping last load. */
+static void test_simd(void) {
+  enum { MAXN = 2 * FZF_SIMD_W + 8 };
+
+  for (size_t n = 0; n <= MAXN; n++) {
+    for (int trial = 0; trial < 24; trial++) {
+      char *buf = (char *)malloc(n ? n : 1);
+      char *ascii = (char *)malloc(n ? n : 1);
+      for (size_t i = 0; i < n; i++) {
+        buf[i] = (char)(rng() & 0xff);
+      }
+      random_ascii_bytes(ascii, n);
+
+      // Both cases of a letter, then one ASCII byte, then any byte.
+      for (int k = 0; k < 3; k++) {
+        unsigned char a = k == 0   ? (unsigned char)('a' + (rng() % 26))
+                          : k == 1 ? (unsigned char)(rng() % 0x80)
+                                   : (unsigned char)(rng() & 0xff);
+        unsigned char b = k == 0 ? (unsigned char)(a - 32) : a;
+        size_t from = rng() % (n + 1);
+        CHECK_EQ(fzf_find2_scalar(buf, n, from, a, b),
+                 fzf_find2(buf, n, from, a, b));
+        CHECK_EQ(fzf_find2_scalar(ascii, n, from, a, b),
+                 fzf_find2(ascii, n, from, a, b));
+        CHECK_EQ(fzf_rfind2_scalar(buf, n, from, a, b),
+                 fzf_rfind2(buf, n, from, a, b));
+        CHECK_EQ(fzf_rfind2_scalar(ascii, n, from, a, b),
+                 fzf_rfind2(ascii, n, from, a, b));
+      }
+
+      // Code points from a small alphabet, so matches are common. The
+      // padding past n is what fzf_gap_run() may touch.
+      size_t padded = n + FZF_GAP_PAD;
+      int32_t *t = (int32_t *)malloc(padded * sizeof(int32_t));
+      int16_t *h = (int16_t *)malloc(padded * sizeof(int16_t));
+      int16_t *c = (int16_t *)malloc(padded * sizeof(int16_t));
+      int16_t *href = (int16_t *)malloc((n ? n : 1) * sizeof(int16_t));
+      int16_t *cref = (int16_t *)malloc((n ? n : 1) * sizeof(int16_t));
+      for (size_t i = 0; i < padded; i++) {
+        t[i] = (int32_t)(rng() % 12);
+      }
+      int32_t pc = (int32_t)(rng() % 16);
+      CHECK_EQ(fzf_find_i32_scalar(t, n, pc), fzf_find_i32(t, n, pc));
+      int32_t first = (int32_t)(rng() % 48) - 4;
+      size_t run = fzf_gap_run(t, h, c, n, pc, first);
+      CHECK_EQ(fzf_gap_run_scalar(t, href, cref, n, pc, first), run);
+      for (size_t i = 0; i < run; i++) {
+        CHECK_EQ(href[i], h[i]);
+        CHECK_EQ(0, c[i]);
+      }
+      free(t);
+      free(h);
+      free(c);
+      free(href);
+      free(cref);
+
+      CHECK_EQ(fzf_first_high_bit_scalar(buf, n), fzf_first_high_bit(buf, n));
+      CHECK_EQ(fzf_first_high_bit_scalar(ascii, n),
+               fzf_first_high_bit(ascii, n));
+
+      // Compare fzf_phase1_chunk() with fold_rune() and bonus_for().
+      size_t whole = n / FZF_SIMD_W * FZF_SIMD_W;
+      for (int cs = 0; cs < 2 && whole > 0; cs++) {
+        int32_t *t = (int32_t *)malloc(whole * sizeof(int32_t));
+        int16_t *b = (int16_t *)malloc(whole * sizeof(int16_t));
+        char_class carry = CharNonWord;
+        size_t done = 0;
+        for (size_t o = 0; o < whole; o += FZF_SIMD_W) {
+          done += fzf_phase1_chunk(ascii + o, t + o, b + o, &carry, cs);
+        }
+        char_class prev = CharNonWord;
+        for (size_t i = 0; i < done; i++) {
+          int32_t c = (unsigned char)ascii[i];
+          char_class cls = char_class_of(c);
+          CHECK_EQ(fold_rune(c, cs, false), t[i]);
+          CHECK_EQ(bonus_for(prev, cls), b[i]);
+          prev = cls;
+        }
+        if (done > 0) {
+          CHECK_EQ(prev, carry);
+        }
+        free(t);
+        free(b);
+      }
+
+      free(buf);
+      free(ascii);
+    }
+  }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -658,6 +801,7 @@ int main(int argc, char **argv) {
   test_crash_regressions();
   test_utf8();
   test_utf8_pattern();
+  test_simd();
   fuzz(argc > 1 ? atoi(argv[1]) : 20000);
 
   printf("%d checks, %d failures\n", checks, failures);

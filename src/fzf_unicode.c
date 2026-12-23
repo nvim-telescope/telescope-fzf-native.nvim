@@ -71,3 +71,21 @@ char_class char_class_of_non_ascii(int32_t cp) {
   }
   return CharLetter;
 }
+
+/* char_class_of_non_ascii() for U+0080..U+04FF, two bits per code point from
+ * the low bits up. No code point in this range is a CharNumber, so every class
+ * fits. test/harness.c checks the table against the function. */
+const uint64_t char_class_bits[(CASE_TABLE_END - 0x80) / 32] = {
+    0x0000000000000000, 0x0000000000000000, 0xeaaa2aaaaaaaaaaa,
+    0x5555155555555555, 0x6666666666666666, 0x999b666f66666666,
+    0x66666666666d9999, 0xd99a666666666666, 0xdfd6ffdbedbdb66d,
+    0x76f699bdb6fdb666, 0x6599999999e79eff, 0x6666b67b66666666,
+    0x6666666666666666, 0xf9bfff666666666e, 0xffffffff66666f9b,
+    0xffffffffffffffff, 0xffffffdfffffffff, 0x00000000ffffffff,
+    0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+    0x0000000000000000, 0x0000000000000000, 0xb57f6f6600000000,
+    0xaaaaaaabaeeaefff, 0x5555555755aaaaba, 0x66667ff795555575,
+    0xab69be5f66666666, 0xaaaaaaaaaaaaaaaa, 0x55555555aaaaaaaa,
+    0x5555555555555555, 0x6666666666666666, 0x66666666666ffff6,
+    0x6666666666666666, 0x6666666666666666, 0x6666666666666666,
+};

@@ -24,28 +24,6 @@
     free((obj).data);                                                          \
   }
 
-#define gen_simple_slice(name, type)                                           \
-  typedef struct {                                                             \
-    type *data;                                                                \
-    size_t size;                                                               \
-  } name##_slice_t;                                                            \
-  static inline name##_slice_t slice_##name(type *input, size_t from,          \
-                                            size_t to) {                       \
-    return (name##_slice_t){.data = input + from, .size = to - from};          \
-  }
-
-#define gen_slice(name, type)                                                  \
-  gen_simple_slice(name, type);                                                \
-  static inline name##_slice_t slice_##name##_right(type *input, size_t to) {  \
-    return slice_##name(input, 0, to);                                         \
-  }
-
-gen_slice(i16, int16_t);
-gen_simple_slice(i32, int32_t);
-gen_slice(str, const char);
-#undef gen_slice
-#undef gen_simple_slice
-
 typedef int32_t char_class;
 
 typedef enum {
@@ -66,6 +44,20 @@ typedef enum {
   CharLetter,
   CharNumber
 } char_types;
+
+static inline int16_t bonus_for(char_class prev_class, char_class class) {
+  if (prev_class == CharNonWord && class != CharNonWord) {
+    return BonusBoundary;
+  }
+  if ((prev_class == CharLower && class == CharUpper) ||
+      (prev_class != CharNumber && class == CharNumber)) {
+    return BonusCamel123;
+  }
+  if (class == CharNonWord) {
+    return BonusNonWord;
+  }
+  return 0;
+}
 
 static inline int16_t max16(int16_t a, int16_t b) {
   return (a > b) ? a : b;

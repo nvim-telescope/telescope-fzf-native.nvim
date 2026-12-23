@@ -56,6 +56,24 @@ harness-dump: $(SRC) $(HDR) test/harness.c
 	$(CC) -O2 $(CFLAGS) -I./src $(SRC) test/harness.c -o build/harness-dump
 	@./build/harness-dump --dump
 
+# Test the scalar fallback used on CPUs without SSE2 or NEON. `harness-nosimd`
+# runs the harness on it, and `harness-cmp` checks it matches the SIMD output.
+.PHONY: harness-nosimd harness-cmp
+harness-nosimd: $(SRC) $(HDR) test/harness.c
+	$(MKD) build
+	$(CC) -Og -ggdb3 $(CFLAGS) -DFZF_NO_SIMD -fsanitize=address,undefined \
+		-fno-omit-frame-pointer -I./src $(SRC) test/harness.c -o build/harness-nosimd
+	ASAN_OPTIONS=detect_leaks=1 ./build/harness-nosimd
+
+harness-cmp: $(SRC) $(HDR) test/harness.c
+	$(MKD) build
+	$(CC) -O2 $(CFLAGS) -I./src $(SRC) test/harness.c -o build/harness-dump
+	$(CC) -O2 $(CFLAGS) -DFZF_NO_SIMD -I./src $(SRC) test/harness.c -o build/harness-dump-nosimd
+	@./build/harness-dump --dump > build/dump-simd.txt
+	@./build/harness-dump-nosimd --dump > build/dump-nosimd.txt
+	@diff build/dump-simd.txt build/dump-nosimd.txt \
+		&& echo "simd and scalar builds agree"
+
 # test/bench.c compiles the library sources in, so calls skip the PLT. `bench`
 # times the current tree. `bench-compare` compares it against the REF revision.
 .PHONY: bench bench-compare
