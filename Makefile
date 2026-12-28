@@ -1,7 +1,9 @@
 CFLAGS += -Wall -fpic -std=gnu99
 
 ifeq ($(OS),Windows_NT)
+ifneq (,$(filter default undefined,$(origin CC)))
     CC = gcc
+endif
     TARGET := libfzf.dll
 ifeq (,$(findstring $(MSYSTEM),MSYS UCRT64 CLANG64 CLANGARM64 CLANG32 MINGW64 MINGW32))
 	# On Windows, but NOT msys/msys2
