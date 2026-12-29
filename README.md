@@ -29,7 +29,7 @@ available for telescope (as native component or as lua component).
 
 ## Installation
 
-To get **fzf-native** working, you need to build it with either `cmake` or `make`. As of now, we do not ship binaries.
+To get **fzf-native** working, you need to build it with either `cmake`, `make` or `zig`. As of now, we do not ship binaries.
 Both install methods will be supported going forward.
 
 ### CMake (Windows, Linux, MacOS)
@@ -77,6 +77,28 @@ use { 'nvim-telescope/telescope-fzf-native.nvim', run = 'make' }
 
 ```lua
 { 'nvim-telescope/telescope-fzf-native.nvim', build = 'make' }
+```
+
+### Zig (Linux, Macos, Windows)
+
+This requires `zig`
+
+#### vim-plug
+
+```viml
+Plug 'nvim-telescope/telescope-fzf-native.nvim', { 'do': 'zig build' }
+```
+
+#### packer.nvim
+
+```lua
+use { 'nvim-telescope/telescope-fzf-native.nvim', run = 'zig build' }
+```
+
+#### lazy.nvim
+
+```lua
+{ 'nvim-telescope/telescope-fzf-native.nvim', build = 'zig build' }
 ```
 
 ## Telescope Setup and Configuration
