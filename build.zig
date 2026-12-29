@@ -2,7 +2,7 @@ const std = @import("std");
 
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
-    const optimize: std.lang.Optimize = .fast;
+    const optimize: std.builtin.Optimize = .fast;
 
     const fzf_mod = b.createModule(.{
         .target = target,
@@ -33,7 +33,7 @@ pub fn build(b: *std.Build) !void {
         .pdb_dir = .disabled,
         .implib_dir = .disabled,
     });
-    b.default_step.dependOn(&install.step);
+    b.getInstallStep().dependOn(&install.step);
 
     // C test setup
     if (target.result.os.tag == .linux) {
@@ -61,7 +61,7 @@ pub fn build(b: *std.Build) !void {
         test_exe.root_module.linkLibrary(fzf_lib);
 
         const examiner_upstream = try b.dependencyLazy("examiner", .{});
-        const examiner_lib = examiner_lib_gen(b, examiner_upstream, target, optimize);
+        const examiner_lib = examiner_lib_gen(b, examiner_upstream, target);
         test_exe.root_module.addIncludePath(examiner_upstream.path("src"));
         test_exe.root_module.linkLibrary(examiner_lib);
 
@@ -73,13 +73,12 @@ fn examiner_lib_gen(
     b: *std.Build,
     dep: *std.Build.Dependency,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.Optimize,
 ) *std.Build.Step.Compile {
     const lib = b.addLibrary(.{
         .name = "examiner",
         .root_module = b.createModule(.{
             .target = target,
-            .optimize = optimize,
+            .optimize = .safe,
             .link_libc = true,
         }),
         .linkage = .static,
